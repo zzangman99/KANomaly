@@ -1,0 +1,18 @@
+bs=(128)
+ne=(80)
+seed=${1:-2025}
+python -u main.py \
+        --anomaly_ratio 0.9 \
+        --num_epochs $ne \
+        --batch_size $bs \
+        --seed $seed \
+        --model_save_path checkpoints/seed_$seed \
+        --mode test \
+        --dataset MSL \
+        --data_path dataset/MSL \
+        --input_c 55 \
+        --output_c 55 \
+        --patch_sizes "[20, 10, 5, 2, 1]" \
+        --gridsize 10 \
+        --num_layers 1 \
+        --norm "BN"

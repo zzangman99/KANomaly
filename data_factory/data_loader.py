@@ -1,315 +1,93 @@
-import os
-from torch.utils.data import DataLoader
-from utils.utils import Color
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
+import torch
 from sklearn.preprocessing import StandardScaler
+from torch.utils.data import Dataset
 
 
+@dataclass
+class Series:
+    train: np.ndarray
+    validation: np.ndarray
+    test: np.ndarray
+    labels: np.ndarray
 
-class PSMSegLoader(object):
-    
-    def __init__(self, data_path, win_size, step, mode="train"):
-        self.mode = mode
-        self.step = step
-        self.win_size = win_size
-        self.scaler = StandardScaler()
-        data = pd.read_csv(data_path + '/train.csv')
-        data = data.values[:, 1:]
-        data = np.nan_to_num(data)
-        self.scaler.fit(data)
-        data = self.scaler.transform(data)
-        test_data = pd.read_csv(data_path + '/test.csv')
-        test_data = test_data.values[:, 1:]
-        test_data = np.nan_to_num(test_data)
-        self.test = self.scaler.transform(test_data)
-        
-        self.train = data[:(int)(len(data) * 0.8)]
-        self.val = data[(int)(len(data) * 0.8):]
-        self.test_labels = pd.read_csv(data_path + '/test_label.csv').values[:, 1:]
-        
-        if self.mode == "train":
-            print(Color.GREEN + "train:", self.train.shape , Color.RESET)
-        elif (self.mode == 'val'):
-            print(Color.GREEN + "vaildation:", self.val.shape , Color.RESET)
-        elif (self.mode == 'test'):
-            print(Color.GREEN + "test:", self.test.shape , Color.RESET)
-
-    def __len__(self):
-        
-        if self.mode == "train":
-            return (self.train.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'val'):
-            return (self.val.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'test'):
-            return (self.test.shape[0] - self.win_size) // self.win_size + 1
-
-    def __getitem__(self, index):
-        index = index * self.step
-        if self.mode == "train":
-            return np.float32(self.train[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'val'):
-            return np.float32(self.val[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'test'):
-            return np.float32(self.test[
-                              index // self.step * self.win_size:index // self.step * self.win_size + self.win_size]), np.float32(
-                self.test_labels[index // self.step * self.win_size:index // self.step * self.win_size + self.win_size])
+    def __post_init__(self):
+        if len(self.test) != len(self.labels):
+            raise ValueError("Test samples and labels have different lengths.")
+        if not np.isin(self.labels, [0, 1]).all():
+            raise ValueError("Expected binary labels.")
+        for values in (self.train, self.validation, self.test):
+            if values.ndim != 2 or values.shape[1] != self.train.shape[1]:
+                raise ValueError("Inconsistent channel dimensions.")
+            if not np.isfinite(values).all():
+                raise ValueError("Non-finite features.")
 
 
-class MSLSegLoader(object):
-    
-    def __init__(self, data_path, win_size, step, mode="train"):
-        self.mode = mode
-        self.step = step
-        self.win_size = win_size
-        self.scaler = StandardScaler()
-        data = np.load(data_path + "/MSL_train.npy")
-        self.scaler.fit(data)
-        data = self.scaler.transform(data)
-        test_data = np.load(data_path + "/MSL_test.npy")
-        self.test = self.scaler.transform(test_data)
-        
-        self.train = data[:(int)(len(data) * 0.8)]
-        self.val = data[(int)(len(data) * 0.8):]
-        self.test_labels = np.load(data_path + "/MSL_test_label.npy")
-        
-        if self.mode == "train":
-            print(Color.GREEN + "train:", self.train.shape , Color.RESET)
-        elif (self.mode == 'val'):
-            print(Color.GREEN + "vaildation:", self.val.shape , Color.RESET)
-        elif (self.mode == 'test'):
-            print(Color.GREEN + "test:", self.test.shape , Color.RESET)
+class Windows(Dataset):
+    def __init__(self, values, window, stride):
+        self.values = torch.from_numpy(np.ascontiguousarray(values, dtype=np.float32))
+        self.window = window
+        self.stride = stride
+        if len(values) < window:
+            raise ValueError(f"Need at least {window} samples per split, got {len(values)}.")
 
     def __len__(self):
-        
-        if self.mode == "train":
-            return (self.train.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'val'):
-            return (self.val.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'test'):
-            return (self.test.shape[0] - self.win_size) // self.win_size + 1
+        return (len(self.values) - self.window) // self.stride + 1
 
     def __getitem__(self, index):
-        index = index * self.step
-        if self.mode == "train":
-            return np.float32(self.train[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'val'):
-            return np.float32(self.val[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'test'):
-            return np.float32(self.test[
-                              index // self.step * self.win_size:index // self.step * self.win_size + self.win_size]), np.float32(
-                self.test_labels[index // self.step * self.win_size:index // self.step * self.win_size + self.win_size])
+        start = index * self.stride
+        return self.values[start:start + self.window]
 
 
-class SMAPSegLoader(object):
-    
-    def __init__(self, data_path, win_size, step, mode="train"):
-        self.mode = mode
-        self.step = step
-        self.win_size = win_size
-        self.scaler = StandardScaler()
-        data = np.load(data_path + "/SMAP_train.npy")
-        self.scaler.fit(data)
-        data = self.scaler.transform(data)
-        test_data = np.load(data_path + "/SMAP_test.npy")
-        self.test = self.scaler.transform(test_data)
-        
-        self.train = data[:(int)(len(data) * 0.8)]
-        self.val = data[(int)(len(data) * 0.8):]
-        self.test_labels = np.load(data_path + "/SMAP_test_label.npy")
-        
-        if self.mode == "train":
-            print(Color.GREEN + "train:", self.train.shape , Color.RESET)
-        elif (self.mode == 'val'):
-            print(Color.GREEN + "vaildation:", self.val.shape , Color.RESET)
-        elif (self.mode == 'test'):
-            print(Color.GREEN + "test:", self.test.shape , Color.RESET)
+def load_dataset(path, dataset):
+    path = Path(path)
+    if dataset == "PSM":
+        train = np.nan_to_num(pd.read_csv(path / "train.csv").values[:, 1:])
+        test = np.nan_to_num(pd.read_csv(path / "test.csv").values[:, 1:])
+        labels = pd.read_csv(path / "test_label.csv").values[:, 1:]
+    elif dataset == "SWaT":
+        train = pd.read_csv(path / "swat_train2.csv").values[:, :-1]
+        frame = pd.read_csv(path / "swat2.csv").values
+        test, labels = frame[:, :-1], frame[:, -1]
+    else:
+        train = np.load(path / f"{dataset}_train.npy")
+        test = np.load(path / f"{dataset}_test.npy")
+        labels = np.load(path / f"{dataset}_test_label.npy")
 
-    def __len__(self):
-        
-        if self.mode == "train":
-            return (self.train.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'val'):
-            return (self.val.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'test'):
-            return (self.test.shape[0] - self.win_size) // self.win_size + 1
-
-    def __getitem__(self, index):
-        index = index * self.step
-        if self.mode == "train":
-            return np.float32(self.train[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'val'):
-            return np.float32(self.val[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'test'):
-            return np.float32(self.test[
-                              index // self.step * self.win_size:index // self.step * self.win_size + self.win_size]), np.float32(
-                self.test_labels[index // self.step * self.win_size:index // self.step * self.win_size + self.win_size])
+    scaler = StandardScaler().fit(train)
+    train = scaler.transform(train).astype(np.float32)
+    test = scaler.transform(test).astype(np.float32)
+    split = int(0.8 * len(train))
+    return Series(train[:split], train[split:], test, labels.reshape(-1))
 
 
-class SMDSegLoader(object):
-    
-    def __init__(self, data_path, win_size, step, mode="train"):
-        self.mode = mode
-        self.step = step
-        self.win_size = win_size
-        self.scaler = StandardScaler()
-        data = np.load(data_path + "/SMD_train.npy")
-        self.scaler.fit(data)
-        data = self.scaler.transform(data)
-        test_data = np.load(data_path + "/SMD_test.npy")
-        self.test = self.scaler.transform(test_data)
-        
-        self.train = data[:(int)(len(data) * 0.8)]
-        self.val = data[(int)(len(data) * 0.8):]
-        self.test_labels = np.load(data_path + "/SMD_test_label.npy")
-        
-        if self.mode == "train":
-            print(Color.GREEN + "train:", self.train.shape , Color.RESET)
-        elif (self.mode == 'val'):
-            print(Color.GREEN + "vaildation:", self.val.shape , Color.RESET)
-        elif (self.mode == 'test'):
-            print(Color.GREEN + "test:", self.test.shape , Color.RESET)
-
-    def __len__(self):
-        
-        if self.mode == "train":
-            return (self.train.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'val'):
-            return (self.val.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'test'):
-            return (self.test.shape[0] - self.win_size) // self.win_size + 1
-
-    def __getitem__(self, index):
-        index = index * self.step
-        if self.mode == "train":
-            return np.float32(self.train[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'val'):
-            return np.float32(self.val[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'test'):
-            return np.float32(self.test[
-                              index // self.step * self.win_size:index // self.step * self.win_size + self.win_size]), np.float32(
-                self.test_labels[index // self.step * self.win_size:index // self.step * self.win_size + self.win_size])
+def zscore(values):
+    mean = values.mean(axis=0, keepdims=True)
+    std = values.std(axis=0, keepdims=True)
+    return ((values - mean) / np.where(std == 0, 1e-8, std)).astype(np.float32)
 
 
-class SWATSegLoader(object):
-    
-    def __init__(self, root_path, win_size, step=1, mode="train"):
-        self.mode = mode
-        self.step = step
-        self.win_size = win_size
-        self.scaler = StandardScaler()
-        train_data = pd.read_csv(os.path.join(root_path, 'swat_train2.csv'))
-        test_data = pd.read_csv(os.path.join(root_path, 'swat2.csv'))
-        labels = test_data.values[:, -1:]
-        train_data = train_data.values[:, :-1]
-        test_data = test_data.values[:, :-1]
-        self.scaler.fit(train_data)
-        train_data = self.scaler.transform(train_data)
-        test_data = self.scaler.transform(test_data)
-        
-        self.train = train_data[:(int)(len(train_data) * 0.8)]
-        self.val = train_data[(int)(len(train_data) * 0.8):]
-        self.test = test_data
-        self.test_labels = labels
-        
-        if self.mode == "train":
-            print(Color.GREEN + "train:", self.train.shape , Color.RESET)
-        elif (self.mode == 'val'):
-            print(Color.GREEN + "vaildation:", self.val.shape , Color.RESET)
-        elif (self.mode == 'test'):
-            print(Color.GREEN + "test:", self.test.shape , Color.RESET)
-
-    def __len__(self):
-        
-        if self.mode == "train":
-            return (self.train.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'val'):
-            return (self.val.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'test'):
-            return (self.test.shape[0] - self.win_size) // self.win_size + 1
-
-    def __getitem__(self, index):
-        index = index * self.step
-        if self.mode == "train":
-            return np.float32(self.train[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'val'):
-            return np.float32(self.val[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'test'):
-            return np.float32(self.test[
-                              index // self.step * self.win_size:index // self.step * self.win_size + self.win_size]), np.float32(
-                self.test_labels[index // self.step * self.win_size:index // self.step * self.win_size + self.win_size])
-
-
-class SynSegLoader(object):
-    
-    def __init__(self, data_path, win_size, step, mode="train"):
-        self.mode = mode
-        self.step = step
-        self.win_size = win_size
-        self.scaler = StandardScaler()
-        data = pd.read_csv(data_path + '/train_tods.csv')
-        data = data.values
-        data = np.nan_to_num(data)
-        self.scaler.fit(data)
-        data = self.scaler.transform(data)
-        test_df = pd.read_csv(data_path + '/test_tods.csv')
-        test_data = test_df.values[:, :-1]
-        test_data = np.nan_to_num(test_data)
-        self.test = self.scaler.transform(test_data)
-        
-        self.train = data[:(int)(len(data) * 0.8)]
-        self.val = data[(int)(len(data) * 0.8):]
-        self.test_labels = test_df.values[:, -1:]
-        
-        if self.mode == "train":
-            print(Color.GREEN + "train:", self.train.shape , Color.RESET)
-        elif (self.mode == 'val'):
-            print(Color.GREEN + "vaildation:", self.val.shape , Color.RESET)
-        elif (self.mode == 'test'):
-            print(Color.GREEN + "test:", self.test.shape , Color.RESET)
-
-    def __len__(self):
-        
-        if self.mode == "train":
-            return (self.train.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'val'):
-            return (self.val.shape[0] - self.win_size) // self.step + 1
-        elif (self.mode == 'test'):
-            return (self.test.shape[0] - self.win_size) // self.win_size + 1
-
-    def __getitem__(self, index):
-        index = index * self.step
-        if self.mode == "train":
-            return np.float32(self.train[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'val'):
-            return np.float32(self.val[index:index + self.win_size]), np.float32(self.test_labels[0:self.win_size])
-        elif (self.mode == 'test'):
-            return np.float32(self.test[
-                              index // self.step * self.win_size:index // self.step * self.win_size + self.win_size]), np.float32(
-                self.test_labels[index // self.step * self.win_size:index // self.step * self.win_size + self.win_size])
-
-
-def get_loader_segment(data_path, batch_size, win_size=100, step=100, mode='train', dataset='KDD'):
-    if (dataset == 'SMD'):
-        dataset = SMDSegLoader(data_path, win_size, step, mode)
-    elif (dataset == 'MSL'):
-        dataset = MSLSegLoader(data_path, win_size, step, mode)
-    elif (dataset == 'SMAP'):
-        dataset = SMAPSegLoader(data_path, win_size, step, mode)
-    elif (dataset == 'PSM'):
-        dataset = PSMSegLoader(data_path, win_size, step, mode)
-    elif (dataset == 'SWaT'):
-        dataset = SWATSegLoader(data_path, win_size, step, mode)
-    elif (dataset == 'NeurIPSTS'):
-        dataset = SynSegLoader(data_path, win_size, step, mode)
-
-    shuffle = False
-    if mode == 'train':
-        shuffle = True
-
-    data_loader = DataLoader(dataset=dataset,
-                             batch_size=batch_size,
-                             shuffle=shuffle,
-                             num_workers=8,
-                             pin_memory=True)
-    return data_loader
+def load_tsb_series(path):
+    path = Path(path)
+    boundary = re.search(r"_tr_([0-9]+)_", path.name)
+    if boundary is None:
+        raise ValueError(f"Missing training boundary in {path.name}")
+    frame = pd.read_csv(path).dropna()
+    if frame.columns[-1] != "Label":
+        raise ValueError(f"Expected Label in the last column of {path.name}.")
+    values = frame.iloc[:, :-1].to_numpy(dtype=np.float32)
+    end = int(boundary.group(1))
+    if not 0 < end <= len(values):
+        raise ValueError(f"Invalid training boundary in {path.name}.")
+    split = int(0.8 * end)
+    return Series(
+        zscore(values[:split]),
+        zscore(values[split:end]),
+        zscore(values),
+        frame["Label"].to_numpy(),
+    )

@@ -1,172 +1,151 @@
 # KANomaly: Fourier-KAN-based Multi-Scale Patch Mixer for Multivariate Time Series Anomaly Detection
 
-This repository includes the source code for "KANomaly: Fourier-KAN-based Multi-Scale Patch Mixer for Multivariate Time Series Anomaly Detection".
+This repository provides the [KANomaly model](models/KANomaly.py) and scripts for the experiments below. The [reference CSV](results/TSB-AD-M_Evaluation180.csv) contains KANomaly's scores for the 180 TSB-AD-M series used in Figure 10.
 
+| Experiment | Run after preparing the data | Metrics |
+| --- | --- | --- |
+| MSL, PSM, SMAP, SMD, SWaT (Tables 4 and 5) | `bash scripts/run_all.sh` | Aff-F1, Range-F1 |
+| TSB-AD-M Evaluation180 (Table 8) | `bash scripts/TSB_AD_M.sh` | AUC-PR, AUC-ROC, VUS-PR, VUS-ROC |
 
-## ⚙️ Requirements
-This project was implemented and tested using Python 3.10.13.
+## ⚙️ Setup
 
-The following packages are required to run KANomaly:
+Run all commands from the repository root. We used Python 3.10.13 and PyTorch 2.1.2.
 
-```
-einops==0.8.0
-numpy==1.26.2
-pandas==2.2.3
-pkbar==0.5
-scikit_learn==1.6.0
-timm==1.0.15
-torch==2.1.2
-torchinfo==1.8.0
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 ```
 
-To install all dependencies, run:
-```
-pip install -r requirements.txt
-```
-
-🔍 **Note:** For best compatibility, we recommend using a virtual environment (e.g., `venv` or `conda`).
-
+The scripts use CUDA when available. To select a GPU, prefix a command with `CUDA_VISIBLE_DEVICES=0`. To run on the CPU, append `--device cpu`. Our experiments used mixed precision on CUDA. CPU runs use full precision and may produce slightly different results.
 
 ## 📦 Dataset Preparation
-All well pre-processed datasets used in our experiments (MSL, PSM, SMAP, SMD, and SWaT) can be downloaded from the following publicly available repository:
 
-👉 https://github.com/thuml/Time-Series-Library
+Download only the data you need. The repository does not include datasets or pretrained weights.
 
-Please place them under the `dataset/` directory using the structure shown in the [📁 Folder Structure](#📁-folder-structure) section below.
+- **Five datasets.** Download the preprocessed files from [Time-Series-Library](https://github.com/thuml/Time-Series-Library) or the [dataset collection](https://drive.google.com/drive/folders/13Cg1KYOlzM5C7K8gK8NfC-F3EYxkM3D2?usp=sharing). Keep the filenames and capitalization shown below.
+- **TSB-AD-M.** Extract the [TSB-AD-M archive](https://www.thedatum.org/datasets/TSB-AD-M.zip). Place the 180 evaluation CSV files directly in `dataset/TSB-AD-M/`. The `evaluation` section of [tsb_ad_m.json](data_factory/tsb_ad_m.json) lists the exact filenames from the [official split](https://github.com/TheDatumOrg/TSB-AD/tree/e0975a5f7d3e65ab77e9fab24d1b5b51acda8f48/Datasets/File_List). The evaluation script does not require the Tuning20 files.
 
+Create the relevant folders under `dataset/` at the repository root.
 
-## 📁 Folder Structure
-Place the datasets according to the directory structure below. Trained model weights for each dataset are also provided under the checkpoints/ directory.
-The full directory structure is illustrated below:
-```
-KANomaly
-├── checkpoints
-│   ├── seed_2025
-│   │   ├── MSL_checkpoint.pth
-│   │   ├── PSM_checkpoint.pth
-│   │   ├── SMAP_checkpoint.pth
-│   │   ├── SMD_checkpoint.pth
-│   │   └── SWaT_checkpoint.pth
-│   ├── seed_2026
-│   └── seed_2027
-├── data_factory
-│   ├── __init__.py
-│   └── data_loader.py
-├── dataset
-│   ├── MSL
-│   │   ├── MSL_test.npy
-│   │   ├── MSL_test_label.npy
-│   │   └── MSL_train.npy
-│   ├── PSM
-│   │   ├── test.csv
-│   │   ├── test_label.csv
-│   │   └── train.csv
-│   ├── SMAP
-│   │   ├── SMAP_test.npy
-│   │   ├── SMAP_test_label.npy
-│   │   └── SMAP_train.npy
-│   ├── SMD
-│   │   ├── SMD_test.npy
-│   │   ├── SMD_test_label.npy
-│   │   └── SMD_train.npy
-│   └── SWaT
-│       ├── swat2.csv
-│       └── swat_train2.csv
-├── layers
-│   └── KANlayers.py
-├── models
-│   └── KANomaly.py
-├── scripts
-│   ├── MSL.sh
-│   ├── MSL_test.sh
-│   ├── PSM.sh
-│   ├── PSM_test.sh
-│   ├── SMAP.sh
-│   ├── SMAP_test.sh
-│   ├── SMD.sh
-│   ├── SMD_test.sh
-│   ├── SWaT.sh
-│   └── SWaT_test.sh
-├── utils
-│   └── utils.py
-├── README.md
-├── exp_AD.py
-├── main.py
-└── requirements.txt
+```text
+dataset/
+├── MSL/
+│   ├── MSL_train.npy
+│   ├── MSL_test.npy
+│   └── MSL_test_label.npy
+├── PSM/
+│   ├── train.csv
+│   ├── test.csv
+│   └── test_label.csv
+├── SMAP/
+│   ├── SMAP_train.npy
+│   ├── SMAP_test.npy
+│   └── SMAP_test_label.npy
+├── SMD/
+│   ├── SMD_train.npy
+│   ├── SMD_test.npy
+│   └── SMD_test_label.npy
+├── SWaT/
+│   ├── swat_train2.csv
+│   └── swat2.csv
+└── TSB-AD-M/
+    ├── 001_Genesis_id_1_Sensor_tr_4055_1st_15538.csv
+    ├── 016_MSL_id_15_Sensor_tr_500_1st_780.csv
+    └── ...
 ```
 
+If you store the data elsewhere, use `--data_path` to point the script to the correct directory.
 
-## 🧩 Code Description
-This section briefly describes the key components of the repository:
+| Experiment | Example argument | Files the script looks for |
+| --- | --- | --- |
+| Five datasets | `--data_path /data` | `/data/MSL/MSL_train.npy`, `/data/PSM/train.csv`, etc. |
+| TSB-AD-M | `--data_path /data/TSB-AD-M` | CSV files directly inside `/data/TSB-AD-M/` |
 
-- `checkpoints/`  
-  Contains trained model weights for each dataset (MSL, PSM, SMAP, SMD, and SWaT) for seeds 2025, 2026, and 2027. These weights can be used to directly evaluate the model’s performance on the corresponding test sets.
+## 🚀 Five Datasets
 
-- `data_factory/`  
-  Includes data loading utilities. The `data_loader.py` file handles dataset preprocessing and segmentation.
+### Train and evaluate
 
-- `dataset/`  
-  Contains the input datasets. Each subdirectory holds the corresponding well-preprocessed train/test files and labels.
+To reproduce the KANomaly results in **Tables 4 and 5**, run all five datasets with seeds 2025, 2026, and 2027. Each [dataset script](scripts/) defines the corresponding configuration from Table 3.
 
-- `layers/`  
-  Contains the implementation of Kolmogorov–Arnold Network (KAN) layers in `KANlayers.py`, used in the KANomaly model.
+```bash
+bash scripts/run_all.sh
+```
 
-- `models/`  
-  Contains the main KANomaly model architecture implemented in `KANomaly.py`.
+To run one dataset, choose one of the commands below. The optional first argument sets the seed. It defaults to 2025.
 
-- `scripts/`  
-  Includes shell scripts for training and testing on each dataset.
+```bash
+bash scripts/MSL.sh
+bash scripts/PSM.sh 2026
+bash scripts/SMAP.sh 2027
+bash scripts/SMD.sh
+bash scripts/SWaT.sh
+```
 
-- `utils/`  
-  Utility functions implemented in `utils.py`, such as learning rate adjustment and early stopping.
+Each run saves the best checkpoint to `checkpoints/seed_<seed>/<dataset>_checkpoint.pth` and writes metrics to `outputs/five/seed_<seed>/<dataset>.json`. The console reports percentages. The JSON files store precision, recall, and F1 on a 0–1 scale.
 
-- `main.py`  
-  The entry point of the project. It manages all hyperparameters and parses arguments.
+### Evaluate saved checkpoints
 
-- `exp_AD.py`  
-  A Python script that handles anomaly detection experiments using the KANomaly model, including the training, validation, and testing processes.
+After training, use the matching test script and seed to evaluate a single checkpoint.
 
-- `README.md`  
-  This file. Provides an overview of the project and instructions for usage.
+```bash
+bash scripts/MSL_test.sh 2025
+```
 
+To evaluate all 15 saved checkpoints, run the following command.
 
-## 🚀 Get Started
-1. **Install the required dependencies.**  
-Refer to the [⚙️ Requirements](#⚙️-requirements) section and install the required Python packages. We recommend using a virtual environment for compatibility.
+```bash
+bash scripts/run_all.sh --mode test
+```
 
-2. **Prepare the datasets.**  
-Follow the instructions in the [📦 Dataset Preparation](#📦-dataset-preparation) section to place the datasets under the `dataset/` directory.
+### Selected configurations and reference results
 
-3. **Reproduce results using trained model weights.**  
-To reproduce the performance reported in the paper, use the pre-trained model weights provided in the `checkpoints/` directory. Run the corresponding shell script to evaluate the model on each dataset:
-    ```
-    bash ./scripts/MSL_test.sh
-    bash ./scripts/PSM_test.sh
-    bash ./scripts/SMAP_test.sh
-    bash ./scripts/SMD_test.sh
-    bash ./scripts/SWaT_test.sh
-    ```
-    The default seed is 2025. Pass 2026 or 2027 as the first argument to evaluate another checkpoint:
-    ```
-    bash ./scripts/MSL_test.sh 2026
-    bash ./scripts/MSL_test.sh 2027
-    ```
+$g$ is the number of Fourier components, $n$ is the number of Fourier-KAN layers per block, $D$ is the embedding dimension, and $P_{\mathrm{emb}}$ is the embedding dropout probability. The anomaly ratio $r$ is a percentage.
 
-4. **Run training and testing scripts.**  
-Use the shell scripts provided under the `scripts/` directory to train and test the model on each dataset. You can run them as follows:
-    ```
-    bash ./scripts/MSL.sh
-    bash ./scripts/PSM.sh
-    bash ./scripts/SMAP.sh
-    bash ./scripts/SMD.sh
-    bash ./scripts/SWaT.sh
-    ```
-    The default seed is 2025. Pass 2026 or 2027 as the first argument to train and test with that seed, for example:
-    ```
-    bash ./scripts/MSL.sh 2026
-    ```
+| Dataset | Batch | $g$ | $n$ | Norm | $D$ | $P_{\mathrm{emb}}$ | $r$ (%) | Aff-F1 (%) | Range-F1 (%) |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| MSL | 64 | 5 | 1 | IN | 32 | 0.0 | 4.0 | 71.23 ± 0.71 | 15.68 ± 0.30 |
+| PSM | 64 | 5 | 2 | IN | 64 | 0.0 | 4.0 | 80.72 ± 0.93 | 55.70 ± 2.00 |
+| SMAP | 64 | 15 | 1 | LN | 32 | 0.1 | 1.7 | 50.91 ± 0.08 | 9.90 ± 0.68 |
+| SMD | 128 | 10 | 1 | BN | 32 | 0.0 | 0.3 | 76.65 ± 0.30 | 29.85 ± 0.94 |
+| SWaT | 128 | 5 | 2 | IN | 32 | 0.0 | 0.6 | 74.56 ± 0.09 | 30.76 ± 15.56 |
 
+## 📊 TSB-AD-M
+
+### Run Evaluation180
+
+The [evaluation script](tsb_ad.py) uses the configuration in [scripts/TSB_AD_M.sh](scripts/TSB_AD_M.sh) for all 180 series. Section 5.1 of the paper describes the selection criterion.
+
+| $g$ | $n$ | Norm | Batch size | $D$ | $P_{\mathrm{emb}}$ | Max epochs | Patience |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 5 | 2 | IN | 128 | 32 | 0.0 | 30 | 3 |
+
+To reproduce KANomaly's results in **Table 8**, run all 180 series with seeds 2025, 2026, and 2027. This trains and evaluates 540 models.
+
+```bash
+bash scripts/TSB_AD_M.sh
+```
+
+To try one series and one seed, use the exact CSV filename.
+
+```bash
+bash scripts/TSB_AD_M.sh --series 016_MSL_id_15_Sensor_tr_500_1st_780.csv --seed 2025
+```
+
+### Resume a run and find results
+
+Run the same command again to reuse completed runs. Append `--overwrite` to recompute them.
+
+Results are saved under `outputs/TSB-AD-M/evaluation/<config_id>/`.
+
+| File | Contents |
+| --- | --- |
+| `seed_<seed>/<series>.json` | Metrics for one series and seed |
+| `summary.json` | KANomaly's aggregate results for Table 8 |
+| `TSB-AD-M_Evaluation180.csv` | KANomaly's three-seed mean scores for each series used in Figure 10 |
+
+Only the full run writes the summary and CSV. Compare the generated CSV with the [KANomaly reference scores](results/TSB-AD-M_Evaluation180.csv).
 
 ## 📄 License
-- This project is intended to be released under the MIT License upon acceptance.
-- The complete source code and documentation will be made publicly available through a GitHub repository after the peer-review process.
+
+We intend to release this project under the MIT License upon acceptance.

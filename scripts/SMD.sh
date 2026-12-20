@@ -1,35 +1,20 @@
-bs=(64)
-ne=(80)
-seed=${1:-2025}
+set -eu
+cd "$(dirname "$0")/.."
+if [[ ${1:-} =~ ^[0-9]+$ ]]; then
+    set -- --seed "$@"
+fi
 
-python -u main.py \
-        --anomaly_ratio 0.6 \
-        --num_epochs $ne \
-        --batch_size $bs \
-        --seed $seed \
-        --model_save_path checkpoints/seed_$seed \
-        --mode train \
-        --dataset SMD \
-        --data_path dataset/SMD  \
-        --input_c 38 \
-        --output_c 38 \
-        --patch_sizes "[20, 10, 5, 2, 1]" \
-        --gridsize 5 \
-        --num_layers 3 \
-        --norm "IN"
-
-python -u main.py \
-        --anomaly_ratio 0.6 \
-        --num_epochs $ne \
-        --batch_size $bs \
-        --seed $seed \
-        --model_save_path checkpoints/seed_$seed \
-        --mode test \
-        --dataset SMD \
-        --data_path dataset/SMD \
-        --input_c 38 \
-        --output_c 38 \
-        --patch_sizes "[20, 10, 5, 2, 1]" \
-        --gridsize 5 \
-        --num_layers 3 \
-        --norm "IN"
+exec python -u main.py \
+    --dataset SMD \
+    --batch_size 128 \
+    --win_size 100 \
+    --patch_sizes 20 10 5 2 1 \
+    --drop 0.3 \
+    --num_layers 1 \
+    --gridsize 10 \
+    --anomaly_ratio 0.3 \
+    --norm BN \
+    --d_model 32 \
+    --embedding_dropout 0.0 \
+    --num_epochs 80 \
+    "$@"

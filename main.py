@@ -1,68 +1,81 @@
-import os
 import argparse
-import numpy as np
-from utils.utils import *
-from exp_AD import Exp_AD
-import random
-import warnings
-import ast
-warnings.filterwarnings('ignore')
-torch.cuda.empty_cache()
+from dataclasses import asdict
+from pathlib import Path
 
-def set_seed(seed=2025):
-    random.seed(seed)                         
-    np.random.seed(seed)                      
-    torch.manual_seed(seed)                   
-    torch.cuda.manual_seed(seed)              
-    torch.cuda.manual_seed_all(seed)          
-    torch.backends.cudnn.deterministic = True 
-    torch.backends.cudnn.benchmark = False    
-    os.environ['PYTHONHASHSEED'] = str(seed)  
+import torch
 
-def str2bool(v):
-    return v.lower() in ('true')
-
-def main(config):
-    torch.set_float32_matmul_precision('medium')
-    set_seed(config.seed)
-    if (not os.path.exists(config.model_save_path)):
-        mkdir(config.model_save_path)
-    exp = Exp_AD(vars(config))
-
-    if config.mode == 'train':
-        exp.train()
-    elif config.mode == 'test':
-        exp.test()
-
-    return exp
+from data_factory.data_loader import load_dataset
+from exp_AD import Exp_AD, Settings, add_model_arguments
+from utils.metrics import evaluate_f1
+from utils.utils import ROOT, print_summary, save_json, setup_device
 
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser()
-    
-    parser.add_argument('--lr', type=float, default=1e-4, help='Learning rate')
-    parser.add_argument('--num_epochs', type=int, default=10, help='Train epochs')
-    parser.add_argument('--win_size', type=int, default=100, help='Length of window')
-    parser.add_argument('--input_c', type=int, default=38, help='Input channels')
-    parser.add_argument('--output_c', type=int, default=38, help='Output channels')
-    parser.add_argument('--batch_size', type=int, default=128, help='Batch Size')
-    parser.add_argument('--dataset', type=str, default='credit', help='Name of the dataset')
-    parser.add_argument('--mode', type=str, default='train', choices=['train', 'test'], help='Execution mode')
-    parser.add_argument('--seed', type=int, default=2025, help='Random seed')
-    parser.add_argument('--data_path', type=str, default='./dataset/creditcard_ts.csv', help='Path of input dataset')
-    parser.add_argument('--model_save_path', type=str, default='checkpoints', help='Directory to save trained model')
-    parser.add_argument('--anomaly_ratio', type=float, default=4.00, help='Anomaly ratio threshold (r)')
-    
-    parser.add_argument('--patch_sizes', type=ast.literal_eval, default=[20, 10, 5, 2, 1], help='Patch sizes (multi-scale)') 
-    parser.add_argument('--gridsize', type=int, default=5, help='The number of frequency components') 
-    parser.add_argument('--num_layers', type=int, default=3, help='The number of KAN layers used in each Fourier-KAN Block') 
-    parser.add_argument('--norm', type=str, default='IN', choices=['BN', 'IN', 'LN'], help='BatchNorm, InstanceNorm, or LayerNorm') 
-    parser.add_argument('--drop', type=float, default=0.3, help='DropPath rate') 
-    
-    config = parser.parse_args()
-    args = vars(config)
-    print(Color.MAGENTA + '------------ Options -------------')
-    for k, v in sorted(args.items()):
-        print('%s: %s' % (str(k), str(v)))
-    print('-------------- End ----------------' + Color.RESET)
-    main(config)
+METRICS = ("Aff-P", "Aff-R", "Aff-F1", "Range-P", "Range-R", "Range-F1")
+
+
+def run(args, settings, data, seed, device):
+    dataset, ratio = args.dataset, args.anomaly_ratio
+    channels = data.train.shape[1]
+    experiment = Exp_AD(settings, channels, seed, device)
+    checkpoint = args.model_save_path / f"seed_{seed}" / f"{dataset}_checkpoint.pth"
+    config = dict(dataset=dataset, seed=seed, channels=channels, **asdict(settings))
+    print(f"{dataset}  seed {seed}  {device}  r={ratio}%", flush=True)
+    if args.mode == "test":
+        saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        if saved["config"] != config:
+            raise ValueError(f"Checkpoint settings differ from this run: {checkpoint}")
+        experiment.model.load_state_dict(saved["state_dict"])
+        history = saved["training"]
+    else:
+        history = experiment.train(data, args.num_epochs)
+        checkpoint.parent.mkdir(parents=True, exist_ok=True)
+        torch.save({
+            "config": config, "training": history, "state_dict": experiment.model.state_dict()
+        }, checkpoint)
+        print(f"Saved epoch {history['best_epoch']} to {checkpoint}")
+
+    if args.mode == "train":
+        return None
+    train_score = experiment.score(data.train)
+    validation_score = experiment.score(data.validation)
+    test_score = experiment.score(data.test)
+    result = evaluate_f1(
+        train_score, validation_score, test_score, data.labels[:len(test_score)], ratio
+    )
+    save_json(
+        args.output_dir / f"seed_{seed}" / f"{dataset}.json",
+        dict(config=config, training=history, r_percent=ratio, **result),
+    )
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Train and evaluate KANomaly on five datasets.")
+    parser.add_argument("--dataset", choices=("MSL", "PSM", "SMAP", "SMD", "SWaT"), required=True)
+    parser.add_argument("--mode", choices=("train", "test", "both"), default="both")
+    parser.add_argument("--seed", nargs="+", type=int, default=[2025])
+    parser.add_argument("--anomaly_ratio", type=float, required=True, help="Anomaly ratio in percent")
+    add_model_arguments(parser)
+    parser.add_argument("--data_path", type=Path, default=ROOT / "dataset")
+    parser.add_argument("--model_save_path", type=Path, default=ROOT / "checkpoints")
+    parser.add_argument("--output_dir", type=Path, default=ROOT / "outputs" / "five")
+    parser.add_argument("--device", default="auto")
+    args = parser.parse_args()
+    if args.num_epochs < 1 or len(set(args.seed)) != len(args.seed):
+        parser.error("Use a positive epoch count and distinct seeds.")
+    if not 0 < args.anomaly_ratio < 100:
+        parser.error("Anomaly ratio must be strictly between 0 and 100 percent.")
+    settings = Settings(
+        args.gridsize, args.num_layers, args.norm, args.batch_size, args.d_model,
+        args.embedding_dropout, args.win_size, args.patch_sizes, args.drop,
+    )
+    device = setup_device(args.device)
+    data = load_dataset(args.data_path / args.dataset, args.dataset)
+    rows = [run(args, settings, data, seed, device) for seed in args.seed]
+    if args.mode != "train":
+        print(f"{args.dataset}  seeds {args.seed}  scores in percent")
+        print_summary(rows, METRICS, scale=100, digits=2)
+
+
+if __name__ == "__main__":
+    main()

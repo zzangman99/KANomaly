@@ -1,7 +1,10 @@
-dataset/
+/dataset/
+/checkpoints/
+/outputs/
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
 .DS_Store
+.venv/
 .vscode/
 .idea/
